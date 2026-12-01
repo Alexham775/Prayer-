@@ -61,4 +61,39 @@ $('start').onclick=()=>{const mins=Math.max(1,Math.min(120,Number($('minutes').v
 function showCard(){const root=$('session');root.replaceChildren();while(index<queue.length&&!active().some(r=>r.id===queue[index]))index++;const r=data.requests.find(r=>r.id===queue[index]);if(!r){el('h3',queue.length?'Session complete':'No requests due',root);return}el('small',(index+1)+' of '+queue.length,root);el('h3',r.title,root);el('p',r.detail,root);const selection=scriptureFor(r.category);el('strong',selection.verse[0]+' (KJV)',root);el('p',selection.verse[1],root);el('small',selection.reflection,root);button(root,'Prayed',()=>{r.lastPrayed=new Date().toISOString();r.prayed.push(r.lastPrayed);r.history.push({date:r.lastPrayed,update:'Prayer recorded'});index++;save();showCard()});button(root,'Skip',()=>{index++;showCard()})}
 $('export').onclick=()=>{const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='devoted-export.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)};
 $('clear').onclick=()=>{if(confirm('Delete all local prayer and journal data?')){data={requests:[],journal:[]};queue=[];index=0;save();showCard()}};
+// Local import review: one candidate per non-empty line; no external AI or network.
+const importPanel=el('section','',$('requests'));
+el('h3','Review imported prayer requests',importPanel);
+el('p','Fictional data only. Paste one request per line, optionally as Title: details. Nothing is saved until approved.',importPanel);
+const importInput=el('textarea','',importPanel);importInput.maxLength=12000;importInput.setAttribute('aria-label','Prayer request import text');
+const importReview=el('div','',importPanel);
+button(importPanel,'Prepare review',()=>{
+ importReview.replaceChildren();
+ const lines=importInput.value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
+ if(lines.length>50){el('p','Review at most 50 requests at a time.',importReview);return}
+ if(!lines.length){el('p','Enter at least one request.',importReview);return}
+ const candidates=lines.map(line=>{
+  const i=line.indexOf(':');return {title:i>0?line.slice(0,i).trim():'Imported request',detail:i>0?line.slice(i+1).trim():line};
+ });
+ const rows=candidates.map(c=>{
+  const row=el('article','',importReview);
+  const label=el('label','Include this request',row);const include=el('input','',label);include.type='checkbox';include.style.width='auto';
+  const title=el('input','',el('label','Title',row));title.value=c.title;title.maxLength=150;
+  const detail=el('textarea','',el('label','Details',row));detail.value=c.detail;
+  const category=el('select','',el('label','Category',row));for(const k of ['General','Health','Marriage','Temptation','Grief','Wisdom','Thanksgiving'])el('option',k,category);
+  return {include,title,detail,category};
+ });
+ const status=el('p','Select only the requests you approve.',importReview);status.setAttribute('aria-live','polite');
+ button(importReview,'Save approved requests',()=>{
+  const selected=rows.filter(x=>x.include.checked);
+  if(!selected.length){status.textContent='Select at least one request.';return}
+  if(selected.some(x=>!x.title.value.trim()||x.title.value.trim().length>150||!x.detail.value.trim())){status.textContent='Every selected request needs a valid title and details.';return}
+  const normalize=s=>s.trim().toLowerCase().replace(/\s+/g,' ');
+  const seen=new Set(data.requests.map(x=>JSON.stringify([normalize(x.title),normalize(x.detail)])));
+  let added=0;const now=new Date().toISOString();
+  for(const x of selected){const title=x.title.value.trim(),detail=x.detail.value.trim(),signature=JSON.stringify([normalize(title),normalize(detail)]);if(seen.has(signature))continue;seen.add(signature);data.requests.push({id:crypto.randomUUID(),title,detail,category:x.category.value,priority:'1',frequency:'7',status:'Active',created:now,history:[{date:now,update:'Approved local import'}],prayed:[]});added++}
+  save();importInput.value='';importReview.replaceChildren();el('p',added+' saved; '+(selected.length-added)+' duplicates skipped.',importReview);
+ });
+ button(importReview,'Discard review',()=>importReview.replaceChildren());
+});
 render();
