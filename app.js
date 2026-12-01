@@ -8,9 +8,13 @@ const today=()=>new Date(Date.now()-new Date().getTimezoneOffset()*60000).toISOS
 const el=(tag,text,parent)=>{const n=document.createElement(tag);n.textContent=text;parent.append(n);return n};
 const button=(parent,label,fn)=>{const b=el('button',label,parent);b.onclick=fn;return b};
 const active=()=>data.requests.filter(r=>['Active','Ongoing'].includes(r.status));
-const due=r=>!r.lastPrayed||Date.now()-Date.parse(r.lastPrayed)>=Number(r.frequency)*day;
-const score=r=>Number(r.priority)*10+(r.event&&Date.parse(r.event)>Date.now()&&Date.parse(r.event)-Date.now()<day?50:0)+(!r.lastPrayed?20:Math.min(30,(Date.now()-Date.parse(r.lastPrayed))/day));
-const ranked=()=>active().filter(due).sort((a,b)=>score(b)-score(a));
+const calendarDay=t=>{const d=new Date(t);return Date.UTC(d.getFullYear(),d.getMonth(),d.getDate())/day};
+const age=r=>r.lastPrayed&&Number.isFinite(Date.parse(r.lastPrayed))?Math.max(0,calendarDay(Date.now())-calendarDay(r.lastPrayed)):Infinity;
+const frequency=r=>Math.max(1,Number(r.frequency)||1);
+const eventDue=r=>{const t=Date.parse(r.event);return Number.isFinite(t)&&calendarDay(t)===calendarDay(Date.now())&&(!r.lastPrayed||Date.parse(r.lastPrayed)<t)&&Date.now()>=t};
+const due=r=>age(r)>=frequency(r)||eventDue(r);
+const score=r=>{const t=Date.parse(r.event);const upcoming=Number.isFinite(t)&&calendarDay(t)===calendarDay(Date.now());return (upcoming?1000:0)+(frequency(r)===1?40:0)+Number(r.priority||1)*10+Math.min(90,age(r)===Infinity?30:age(r)/frequency(r)*10)};
+const ranked=()=>active().filter(due).sort((a,b)=>score(b)-score(a)||String(a.created).localeCompare(String(b.created))||String(a.id).localeCompare(String(b.id)));
 const verses={Health:['Psalm 46:1','God is our refuge and strength, a very present help in trouble.'],Marriage:['Colossians 3:14','And above all these things put on charity, which is the bond of perfectness.'],Temptation:['Ephesians 6:11','Put on the whole armour of God, that ye may be able to stand against the wiles of the devil.'],Grief:['Psalm 34:18','The LORD is nigh unto them that are of a broken heart; and saveth such as be of a contrite spirit.'],Wisdom:['James 1:5','If any of you lack wisdom, let him ask of God, that giveth to all men liberally, and upbraideth not; and it shall be given him.'],Thanksgiving:['Psalm 107:1','O give thanks unto the LORD, for he is good: for his mercy endureth for ever.'],General:['1 Thessalonians 5:17','Pray without ceasing.']};
 const pages=['home','requests','pray','journal','settings'];
 for(const p of pages)button($('nav'),p[0].toUpperCase()+p.slice(1),()=>pages.forEach(x=>$(x).hidden=x!==p));
@@ -26,7 +30,7 @@ $('requestList').replaceChildren();for(const r of data.requests){const a=el('art
 $('entries').replaceChildren();for(const j of [...data.journal].sort((a,b)=>b.date.localeCompare(a.date)).filter(j=>!$('month').value||j.date.startsWith($('month').value))){const a=el('article','',$('entries'));el('strong',j.date+' · '+j.type,a);el('p',j.body,a)}
 }
 let queue=[],index=0;
-$('start').onclick=()=>{const mins=Math.max(1,Math.min(120,Number($('minutes').value)||15));queue=ranked().slice(0,Math.max(1,Math.floor(mins/2))).map(r=>r.id);index=0;showCard()};
+$('start').onclick=()=>{const mins=Math.max(1,Math.min(120,Number($('minutes').value)||15));const candidates=ranked();queue=candidates.slice(0,Math.max(1,Math.floor(mins/2))).map(r=>r.id);index=0;showCard();if(candidates.length>queue.length)el('small',(candidates.length-queue.length)+' additional due requests remain for another session.',$('session'))};
 function showCard(){const root=$('session');root.replaceChildren();const r=data.requests.find(r=>r.id===queue[index]);if(!r){el('h3',queue.length?'Session complete':'No requests due',root);return}el('small',(index+1)+' of '+queue.length,root);el('h3',r.title,root);el('p',r.detail,root);button(root,'Prayed',()=>{r.lastPrayed=new Date().toISOString();r.prayed.push(r.lastPrayed);index++;save();showCard()});button(root,'Skip',()=>{index++;showCard()})}
 $('export').onclick=()=>{const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='devoted-export.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)};
 $('clear').onclick=()=>{if(confirm('Delete all local prayer and journal data?')){data={requests:[],journal:[]};queue=[];index=0;save();showCard()}};
