@@ -22,6 +22,26 @@ $('journalForm').elements.date.value=today();
 $('requestForm').onsubmit=e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.target));data.requests.push({...f,id:crypto.randomUUID(),status:'Active',created:new Date().toISOString(),history:[],prayed:[]});e.target.reset();save()};
 $('journalForm').onsubmit=e=>{e.preventDefault();data.journal.push({...Object.fromEntries(new FormData(e.target)),id:crypto.randomUUID()});e.target.elements.body.value='';save()};
 $('month').onchange=render;
+const journalControls=el('div','',$('journal'));
+$('journal').insertBefore(journalControls,$('entries'));
+const searchLabel=el('label','Search journal',journalControls);
+const journalSearch=el('input','',searchLabel);journalSearch.type='search';journalSearch.placeholder='Search your reflections';
+const typeLabel=el('label','Entry type',journalControls);
+const journalType=el('select','',typeLabel);
+for(const t of ['All types','Reflection','Gratitude','Answered prayer','Fasting'])el('option',t,journalType);
+const yearLabel=el('label','Year (optional)',journalControls);
+const journalYear=el('input','',yearLabel);journalYear.type='number';journalYear.min='1';journalYear.max='9999';journalYear.placeholder='2026';
+const journalCount=el('p','',journalControls);journalCount.setAttribute('aria-live','polite');
+journalSearch.oninput=renderJournal;journalType.onchange=renderJournal;journalYear.oninput=renderJournal;
+button(journalControls,'Clear filters',()=>{$('month').value='';journalSearch.value='';journalType.selectedIndex=0;journalYear.value='';renderJournal()});
+function renderJournal(){
+const query=journalSearch.value.trim().toLocaleLowerCase();
+const entries=[...data.journal].filter(j=>(!$('month').value||j.date.startsWith($('month').value))&&(!journalYear.value||j.date.slice(0,4)===journalYear.value.padStart(4,'0'))&&(journalType.selectedIndex===0||j.type===journalType.value)&&(!query||[j.body,j.type,j.date].join(' ').toLocaleLowerCase().includes(query))).sort((a,b)=>b.date.localeCompare(a.date));
+journalCount.textContent=entries.length+' of '+data.journal.length+' entries · '+entries.filter(j=>j.type==='Answered prayer').length+' answered prayer reflections';
+$('entries').replaceChildren();
+if(!entries.length)el('p','No matching journal entries.',$('entries'));
+for(const j of entries){const a=el('article','',$('entries'));el('strong',j.date+' · '+j.type,a);el('p',j.body,a);button(a,'Edit entry',()=>{const body=prompt('Edit journal entry',j.body);if(body?.trim()){j.body=body.trim();j.updatedAt=new Date().toISOString();save()}});if(j.updatedAt)el('small','Edited '+new Date(j.updatedAt).toLocaleString(),a)}
+}
 function render(){
 $('summary').textContent=active().length+' active requests · '+ranked().length+' due · '+data.requests.filter(r=>r.status==='Answered').length+' answered';
 $('verse').replaceChildren();const focus=ranked()[0]||active()[0];const v=verses[focus?.category]||verses.General;el('strong',v[0]+' (KJV)', $('verse'));el('p',v[1],$('verse'));el('small','Reflection: How can you pray and care for someone in light of this passage today?',$('verse'));
@@ -30,7 +50,7 @@ const reminders=active().flatMap(r=>[['event','Pray for '],['followup','Check in
 for(const item of reminders){const row=el('article','',$('reminders'));el('p',new Date(item.date).toLocaleString()+' — '+item.label,row);el('small',Date.parse(item.date)<=Date.now()?'Due now or overdue':'Upcoming',row);if(item.key!=='outreachAt')button(row,'Mark reminder complete',()=>{item.request.completedReminders??={};item.request.completedReminders[item.key]=item.date;item.request.history.push({date:new Date().toISOString(),update:'Reminder completed: '+item.label});save()});else el('small',' Confirm sending in Requests to record outreach.',row)}
 if(!reminders.length)el('p','No pending reminders.',$('reminders'));
 $('requestList').replaceChildren();for(const r of data.requests){const a=el('article','',$('requestList'));el('h3',r.title,a);el('p',r.detail,a);el('small',r.category+' · '+r.status+' · Every '+r.frequency+' day(s)',a);const s=el('select','',a);s.setAttribute('aria-label','Request status');for(const status of ['Active','Ongoing','Answered','Paused','Archived']){const o=el('option',status,s);o.selected=status===r.status}s.onchange=()=>{if(r.status===s.value)return;r.history.push({date:new Date().toISOString(),status:s.value,previousStatus:r.status});r.status=s.value;save()};button(a,'Add update',()=>{const update=prompt('Prayer update');if(update?.trim()){r.history.push({date:new Date().toISOString(),update});save()}});for(const h of r.history)el('p',new Date(h.date).toLocaleDateString()+': '+(h.update||(h.previousStatus?h.previousStatus+' → ':'')+h.status),a);const draft=el('textarea','',a);draft.setAttribute('aria-label','Encouragement message');draft.value=r.draft||'Thinking of you and praying for you today. How are you doing?';draft.onchange=()=>{r.draft=draft.value;localStorage.setItem(key,JSON.stringify(data))};button(a,'Copy message',async()=>{try{await navigator.clipboard.writeText(draft.value);alert('Copied. Send or schedule in your messaging app.')}catch{draft.select();alert('Select and copy the message manually.')}});const when=el('input','',a);when.type='datetime-local';when.setAttribute('aria-label','Schedule outreach reminder');when.value=r.outreachAt||'';button(a,'Schedule outreach',()=>{if(!draft.value.trim()||!when.value||Date.parse(when.value)<=Date.now()){alert('Enter a message and a future time.');return}r.draft=draft.value;r.outreachAt=when.value;save()});if(r.outreachAt){el('p','Outreach reminder: '+new Date(r.outreachAt).toLocaleString(),a);button(a,'Cancel reminder',()=>{delete r.outreachAt;save()})}button(a,'Confirm message sent',()=>{r.lastContact=new Date().toISOString();r.history.push({date:r.lastContact,update:'Outreach confirmed sent'});delete r.outreachAt;save()});if(!r.phone&&r.lastContact)el('small','Last outreach: '+new Date(r.lastContact).toLocaleString(),a);if(r.phone){const link=el('a','Open text draft',a);link.href='sms:'+encodeURIComponent(r.phone)+'?body='+encodeURIComponent(draft.value);if(r.lastContact)el('small',' Last outreach: '+new Date(r.lastContact).toLocaleString(),a)}}
-$('entries').replaceChildren();for(const j of [...data.journal].sort((a,b)=>b.date.localeCompare(a.date)).filter(j=>!$('month').value||j.date.startsWith($('month').value))){const a=el('article','',$('entries'));el('strong',j.date+' · '+j.type,a);el('p',j.body,a)}
+renderJournal();
 }
 let queue=[],index=0;
 $('start').onclick=()=>{const mins=Math.max(1,Math.min(120,Number($('minutes').value)||15));const candidates=ranked();queue=candidates.slice(0,Math.max(1,Math.floor(mins/2))).map(r=>r.id);index=0;showCard();if(candidates.length>queue.length)el('small',(candidates.length-queue.length)+' additional due requests remain for another session.',$('session'))};
